@@ -59,14 +59,15 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: /home/musoysal/data/mariadb
+      device: ${DATA_DIR:-/home/musoysal/data}/mariadb
   wordpress_data:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /home/musoysal/data/wordpress
+      device: ${DATA_DIR:-/home/musoysal/data}/wordpress
 
 networks:
   inception_network:
+    name: inception_network
     driver: bridge

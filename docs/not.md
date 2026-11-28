@@ -99,14 +99,14 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
 ### 15. PID 1, Sinyal Yönetimi ve `exec` Kullanımı
 * **PID 1 (Init Process):** Linux'ta başlatılan ilk süreçtir. Ana görevi sinyalleri (`SIGTERM`, `SIGINT`) yakalamak ve yetim kalmış (orphan/zombie) süreçleri toplamaktır.
 * **Konteyner İzolasyonunda PID 1:** Konteyner durdurulduğunda (`docker stop`), Docker sadece **PID 1** numaralı sürece `SIGTERM` sinyali gönderir.
-* **`exec` Mantığı:** Shell script'lerimizin (`auto_db.sh` veya `auto_wp.sh`) sonuna `exec mysqld` yazmazsak, script PID 1 kalır ve arkada çalışan `mysqld` sinyali alamadığı için `docker stop` atıldığında veri kaybı yaşanabilir. `exec` komutu mevcut kabuk (shell) sürecinin üzerine doğrudan hedef uygulamanın binary'sini yazar. Böylece ana servis PID 1 koltuğuna oturur ve sinyalleri düzgün alır.
+* **`exec` Mantığı:** Shell script'lerimizin (`auto_db.sh` veya `auto_wp.sh`) sonuna `exec mariadbd` yazmazsak, script PID 1 kalır ve arkada çalışan `mariadbd` sinyali alamadığı için `docker stop` atıldığında veri kaybı yaşanabilir. `exec` komutu mevcut kabuk (shell) sürecinin üzerine doğrudan hedef uygulamanın binary'sini yazar. Böylece ana servis PID 1 koltuğuna oturur ve sinyalleri düzgün alır.
 
 ---
 
 ### 16. Docker Volumes (Kalıcı Veri Yönetimi) Nedir?
 * **Problem:** Konteynerlar doğası gereği geçicidir (ephemeral). Konteyner silindiğinde (`docker rm`) içindeki tüm veriler kaybolur.
 * **Çözüm (Volume):** Host makine ile konteyner arasında veri paylaşımı ve kalıcılığı sağlayan Docker mekanizmasıdır. Konteyner silinse bile veri Host diskinde güvenle saklanır.
-* **Inception Standartları:** Subject **Docker named volume** kullanılmasını zorunlu kılar, compose içinde doğrudan bind mount (`./data:/var/lib/mysql`) yasaktır. Named volume, `driver_opts` ile verisi host'ta `/home/login/data/...` altında duracak şekilde ayarlanır:
+* **Inception Standartları:** Subject **Docker named volume** kullanılmasını zorunlu kılar, compose içinde doğrudan bind mount (`./data:/var/lib/mariadb`) yasaktır. Named volume, `driver_opts` ile verisi host'ta `/home/login/data/...` altında duracak şekilde ayarlanır:
   ```yaml
   volumes:
     mariadb_data:
@@ -114,7 +114,7 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
       driver_opts:
         type: none
         o: bind
-        device: /home/login/data/mysql
+        device: /home/login/data/mariadb
   ```
 * **Volume vs Bind Mount:** Bind mount host'taki bir yolu doğrudan konteynera bağlar, Docker yönetmez. Named volume'ü Docker yönetir (`docker volume ls` ile görünür), isimle referans verilir.
 * **Dikkat:** `docker volume rm` sadece Docker'ın volume kaydını siler. `driver_opts` ile bağlanmış host klasöründeki veriye **dokunmaz**; onu silmek için `rm -rf` gerekir.
@@ -155,9 +155,13 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
 * **Dikkat:** Env değişkenleri **güvenli değildir**. `docker inspect <konteyner>` veya konteyner içinde `env` komutuyla düz metin görünür. Bu yüzden şifreler `.env` yerine **Docker secrets** ile verilir.
 
 ### 21.1 Docker Secrets
-* Şifreler ayrı dosyalarda tutulur (`secrets/db_password.txt`, `secrets/db_root_password.txt`).
+* Şifreler ayrı dosyalarda tutulur: `secrets/db_password.txt`, `secrets/db_root_password.txt` ve WordPress şifreleri için `secrets/credentials.txt` (`WP_ADMIN_PASSWORD=...` ve `WP_USER_PASSWORD=...` satırları).
+* `secrets/` klasörü subject'in dizin örneğine uygun olarak **kök dizinde** (`srcs/` içinde değil). Compose dosyası `srcs/` içinde olduğu için yolları `../secrets/...` diye yazar.
 * Compose bu dosyaları konteynerın içine `/run/secrets/<isim>` yolunda salt okunur dosya olarak bağlar. Env'de veya `docker inspect` çıktısında görünmez.
 * Script içinde okunur: `MYSQL_PASSWORD=$(cat /run/secrets/db_password)`.
+* `credentials.txt` birden fazla değer taşıdığı için `ANAHTAR=değer` satırlarından oluşur ve `grep` ile okunur: `grep '^WP_ADMIN_PASSWORD=' /run/secrets/credentials | cut -d '=' -f 2-`. `eval` kullanılmaz, çünkü dosya içeriği komut olarak çalışırdı.
+* Her servis sadece ihtiyacı olan secret'ı alır (en az yetki): WordPress'e `db_root_password` verilmez, NGINX hiç secret almaz.
+* **`.env` ile fark:** `.env` şifresiz ayarları (domain, kullanıcı adları, e-postalar) tutar ve env değişkeni olarak girer. Secret'lar ise dosya olarak bağlanır, `docker inspect`'te görünmez.
 * **Git kuralı:** `.env` ve `secrets/` git'e girmemeli (`.gitignore`). Subject: repoda şifre bulunması projeden kalma sebebidir. Dockerfile'larda da şifre olmamalıdır.
 
 ---
@@ -166,12 +170,15 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
 1. **Alpine Linux / Debian:** Sadece Alpine veya Debian kullanılabilir, ve **sondan bir önceki stable** sürüm olmalıdır. (Debian 13 `trixie` stable olduğu için bizde Debian 12 `bookworm`.)
 2. **`latest` Tag Yasağı:** Dockerfile içinde `FROM debian:latest` denemez, spesifik versiyon (`debian:bookworm`) yazılmalıdır.
 3. **Container-per-Service:** Her servisin (Nginx, WordPress, MariaDB) **ayrı bir konteynerda** çalışması zorunludur. Tek konteyner içine hepsini kurmak projeden kalma sebebidir.
-4. **Sahte Sonsuz Döngü Yasağı:** Konteyneri ayakta tutmak için `tail -f`, `bash`, `sleep infinity`, `while true` gibi hileler yasaktır. Ana servis (`mysqld`, `php-fpm -F`, `nginx -g 'daemon off;'`) ön planda ve `exec` ile PID 1 olarak çalışmalıdır. Bağımlılık beklemek (`mysqladmin ping` döngüsü) serbesttir, çünkü bitince devam eder.
+4. **Sahte Sonsuz Döngü Yasağı:** Konteyneri ayakta tutmak için `tail -f`, `bash`, `sleep infinity`, `while true` gibi hileler yasaktır. Ana servis (`mariadbd`, `php-fpm -F`, `nginx -g 'daemon off;'`) ön planda ve `exec` ile PID 1 olarak çalışmalıdır. Bağımlılık beklemek (`mariadb-admin ping` döngüsü) serbesttir, çünkü bitince devam eder.
 5. **Çökünce Yeniden Başlama:** Konteynerlar çökerse yeniden başlamalıdır (`restart: always`).
 6. **Kendi Dockerfile'ını Yazmak:** Ready-to-use (Docker Hub hazır WordPress/MariaDB) imajları kullanmak yasaktır. Her servisin Dockerfile'ı tarafımızdan yazılmalıdır.
 7. **WordPress Kullanıcıları:** Veritabanında iki kullanıcı olmalı, biri admin. Admin kullanıcı adında `admin`, `Admin`, `administrator`, `Administrator` geçemez (`admin-123` de yasak).
 8. **Şifreler:** Dockerfile'larda ve git reposunda şifre bulunamaz.
 9. **Volume Yolu:** Veriler host'ta `/home/login/data` altında durmalı (`login` yerine kendi kullanıcı adın).
+10. **İmaj Adı = Servis Adı:** Her imajın adı servisle aynı olmalı. Bunun için compose'da `image: mariadb`, `image: wordpress`, `image: nginx` yazılır. Yazılmazsa Compose `srcs-mariadb` gibi proje adına dayalı bir ad verir.
+11. **Dizin Yapısı:** `Makefile` ve `secrets/` kökte, `docker-compose.yml`, `.env` ve `requirements/` `srcs/` içinde. Subject'in dizin örneğiyle uyumlu olmalı.
+12. **Docker Hub'dan hazır imaj çekmek yasak.** Debian taban imajı hariç, her şey kendi Dockerfile'ından derlenir.
 ---
 
 ### 23. Temel Docker CLI Komutları ve Kullanımları

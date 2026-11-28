@@ -1,5 +1,8 @@
 COMPOSE  = docker compose -f  srcs/docker-compose.yml
-DATA_DIR = /home/$(USER)/data
+# DATA_DIR = /home/$(USER)/data
+DATA_DIR = $(shell pwd)/data
+# export: docker-compose.yml bu değişkeni ${DATA_DIR} olarak okur, yol tek yerden gelir.
+export DATA_DIR
 all: up
 
 up: 

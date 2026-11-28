@@ -6,9 +6,11 @@ MYSQL_PASSWORD=$(cat /run/secrets/db_password)
 WP_ADMIN_PASSWORD=$(grep '^WP_ADMIN_PASSWORD=' /run/secrets/credentials | cut -d '=' -f 2-)
 WP_USER_PASSWORD=$(grep '^WP_USER_PASSWORD=' /run/secrets/credentials | cut -d '=' -f 2-)
 
+echo "[wordpress] waiting for mariadb"
 until mariadb-admin ping -h mariadb --silent; do
     sleep 2
 done
+echo "[wordpress] connected to mariadb"
 
 if [ ! -f /var/www/html/wp-config.php ]; then
     mkdir -p /var/www/html
@@ -38,8 +40,10 @@ if [ ! -f /var/www/html/wp-config.php ]; then
         --allow-root
 
     chown -R www-data:www-data /var/www/html
+    echo "[wordpress] installation complete"
 fi
 
 mkdir -p /run/php
 
+echo "[wordpress] starting php-fpm"
 exec php-fpm8.2 -F

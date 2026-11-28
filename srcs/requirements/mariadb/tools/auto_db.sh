@@ -8,6 +8,7 @@ mkdir -p /run/mysqld
 chown -R mysql:mysql /run/mysqld /var/lib/mariadb
 
 if [ ! -d "/var/lib/mariadb/${MYSQL_DATABASE}" ]; then
+    echo "[mariadb] first run: installing database"
     mariadb-install-db --user=mysql --datadir=/var/lib/mariadb > /dev/null
 
     mariadbd --user=mysql --datadir=/var/lib/mariadb --skip-networking &
@@ -24,6 +25,8 @@ if [ ! -d "/var/lib/mariadb/${MYSQL_DATABASE}" ]; then
 
     mariadb-admin -u root -p"${MYSQL_ROOT_PASSWORD}" shutdown
     wait "${TEMP_PID}"
+    echo "[mariadb] setup complete"
 fi
 
+echo "[mariadb] starting server"
 exec mariadbd --user=mysql --datadir=/var/lib/mariadb
