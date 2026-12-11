@@ -13,4 +13,6 @@ RUN rm -f /var/www/html/index.nginx-debian.html
 
 COPY conf/nginx.conf /etc/nginx/conf.d/default.conf
 
+EXPOSE 443
+
 ENTRYPOINT ["nginx", "-g", "daemon off;"]

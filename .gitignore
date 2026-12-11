@@ -1,4 +1,4 @@
 data/
 secrets/
 .DS_Store
-learn
+.vscode/

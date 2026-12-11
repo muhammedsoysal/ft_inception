@@ -1,6 +1,5 @@
 # Inception notlarım
 
-
 ### 1. İşletim Sistemi (Operating System) Nedir?
 İşletim sistemi, donanım kaynaklarını (CPU, RAM, Disk, Ağ vb.) yöneten ve kullanıcı/uygulamalar ile donanım arasında köprü görevi gören en temel yazılımdır. Uygulamaların güvenli, izole ve çakışmadan çalışmasını sağlar.
 
@@ -195,6 +194,7 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
 | **`docker volume`** | Kalıcı veri alanlarını (Volume) yönetir (`ls`, `create`, `rm`, `inspect`). |
 | **`docker network`** | İzole sanal ağları yönetir (`ls`, `create`, `rm`, `inspect`). |
 | **`docker inspect`** | Bir konteyner veya imaj hakkında tüm low-level detayları (IP, PID, Mountlar) JSON olarak basar. |
+| **`docker exec <konteyner> ps aux`** | Konteyner içindeki süreçleri listeler. PID 1'in hangi süreç olduğunu görmek için kullanılır (`mariadbd`, `php-fpm8.2`, `nginx` olmalı, `/auto_db.sh` ya da `/auto_wp.sh` olmamalı). `ps` yoksa (ör. nginx imajı) `docker exec <konteyner> cat /proc/1/cmdline` kullanılır; argümanlar `NUL` karakterleriyle ayrılır ama okunabilir. |
 
 ---
 
@@ -205,6 +205,22 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
 * **`CMD` (Run Zamanı - Değiştirilebilir):** Konteyner ayağa kalktığında çalışacak varsayılan komuttur. Eğer `docker run` yaparken sonuna başka bir komut yazarsan (Örn: `docker run ubuntu bash`), Dockerfile içindeki `CMD` ezilir (override edilir) ve çalışmaz.
 * **`ENTRYPOINT` (Run Zamanı - Sabit):** Konteynerın ana amacını belirler. `docker run` arkasına yazılan ek parametreler `ENTRYPOINT` komutuna argüman olarak eklenir, ezilmez.
 > **Inception Kullanımı:** Script'lerimizi `ENTRYPOINT ["/auto_db.sh"]` şeklinde tanımlarız ki konteyner başladığı an kesinlikle bu script ile başlasın.
+
+**Örnekler:**
+
+Sadece `CMD` var (`CMD ["sleep", "4"]`):
+* `docker run img` → 4 saniye bekler, biter.
+* `docker run img sleep 1` → `CMD` yerine geçer, 1 saniye bekler. Yani `CMD` ezildi.
+
+Sadece `ENTRYPOINT` var (`ENTRYPOINT ["/auto_db.sh"]`):
+* `docker run img` → `/auto_db.sh` çalışır.
+* `docker run img sleep 1` → `sleep 1` ayrı komut olarak çalışmaz, `/auto_db.sh sleep 1` olarak script'e argüman gider. Script argümanı kullanmadığı için `sleep` hiç çalışmaz.
+* Komutu değiştirmek için `--entrypoint` gerekir: `docker run --entrypoint sleep img 1`.
+
+**Özet:**
+* `CMD` = varsayılan komut, `docker run` sonundaki komutla ezilir.
+* `ENTRYPOINT` = sabit program, `docker run` sonundaki şeyler ona argüman olur, ezilmez. Değiştirmek için `--entrypoint`.
+* İkisi birlikte: `ENTRYPOINT` program, `CMD` ona varsayılan argümanlar. `docker run` sonundaki şeyler `CMD`'yi ezer.
 
 ---
 
@@ -297,9 +313,28 @@ Bir konteynerın çalışması için gereken tüm dosya sistemini, kodları, kü
 * MariaDB dışarıya port açmaz, host'tan doğrudan bağlanılamaz. Konteyner içine `docker exec` ile girilir.
 * Şifreyi elle yazmadan root olarak giriş:
   ```sh
-  docker exec -it mariadb sh -c 'mysql -u root -p"$(cat /run/secrets/db_root_password)"'
+  docker exec -it mariadb sh -c 'mariadb -u root -p"$(cat /run/secrets/db_root_password)"'
   ```
 * Kontrol: `SHOW DATABASES;` → `USE wordpress;` → `SELECT user_login FROM wp_users;`
+
+---
+
+### 34. WordPress İçin PHP Eklentileri
+PHP'nin kendisi küçük bir çekirdektir. Resim işleme, XML okuma, zip açma gibi işler ayrı **eklenti (extension)** paketleriyle gelir. `php8.2-fpm` ve `php8.2-mysql` tek başına WordPress'i açar, ama bazı özellikler eksik kalır. Bu yüzden WordPress Dockerfile'ına şunları ekledik:
+
+| Paket | WordPress'te ne işe yarar |
+| :--- | :--- |
+| `php8.2-gd` | Resim işleme. Panelden resim yüklerken küçük görsel (thumbnail) oluşturur |
+| `php8.2-curl` | Dış adreslerle konuşma: güncelleme kontrolü, eklenti ve tema indirme |
+| `php8.2-xml` | XML okuma: RSS, site haritası, bazı eklentiler |
+| `php8.2-zip` | Zip açma: tema ve eklenti kurarken |
+| `php8.2-mbstring` | Çok baytlı karakterleri (ç, ş, ğ) doğru işleme |
+| `php8.2-intl` | Uluslararası biçimler: tarih, sayı, dil |
+
+* **Eksik olunca ne olur:** Site açılır ve giriş yapılır, ama panelde **Site Sağlığı** sayfası eksik modülleri uyarı olarak gösterir. `gd` yoksa yüklenen resimlerin küçük görseli oluşturulamaz.
+* **Kontrol:** `docker exec wordpress php -m` çıktısında `curl`, `gd`, `intl`, `mbstring`, `xml`, `zip` görünmeli.
+* **Subject:** Bu paketleri açıkça istemez, sadece "WordPress + php-fpm kurulu ve yapılandırılmış olsun" der. Değerlendirici panelde resim yüklemeyi ya da tema kurmayı denerse lazım olurlar.
+* **İlgili:** WordPress Dockerfile'ında `WORKDIR /var/www/html` da var. Bununla `docker exec wordpress wp user list --allow-root` komutu `--path=` olmadan çalışır (`docker exec` komutları container'ın `WORKDIR`'inde başlar).
 
 
 
