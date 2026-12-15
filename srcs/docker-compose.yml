@@ -2,9 +2,12 @@ services:
   mariadb:
     build: requirements/mariadb
     image: mariadb
+    pull_policy: build
     container_name: mariadb
     env_file:
       - .env
+    environment:
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
     secrets:
       - db_root_password
       - db_password
@@ -15,11 +18,18 @@ services:
     restart: always
 
   wordpress:
-    build: requirements/wordpress
+    build:
+      context: requirements/wordpress
+      args:
+        WP_PORT: ${WP_PORT:-9000}
     image: wordpress
+    pull_policy: build
     container_name: wordpress
     env_file:
       - .env
+    environment:
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      NGINX_PORT: ${NGINX_PORT:-443}
     secrets:
       - db_password
       - credentials
@@ -32,8 +42,12 @@ services:
     restart: always
 
   nginx:
-    build: requirements/nginx
+    build:
+      context: requirements/nginx
+      args:
+        WP_PORT: ${WP_PORT:-9000}
     image: nginx
+    pull_policy: build
     container_name: nginx
     networks:
       - inception_network
@@ -42,7 +56,7 @@ services:
     depends_on:
       - wordpress
     ports:
-      - "443:443"
+      - "${NGINX_PORT:-443}:443"
     restart: always
 
 secrets:
@@ -59,13 +73,13 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_DIR:-/home/musoysal/data}/mariadb
+      device: /home/musoysal/data/mariadb
   wordpress_data:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: ${DATA_DIR:-/home/musoysal/data}/wordpress
+      device: /home/musoysal/data/wordpress
 
 networks:
   inception_network:

@@ -26,13 +26,16 @@ cd ft_inception
 Secrets live in `secrets/` at the repository root. This folder is listed in
 `.gitignore`, so it is never committed.
 
-```sh
-mkdir -p secrets
-echo 'your-root-password' > secrets/db_root_password.txt
-echo 'your-db-user-password' > secrets/db_password.txt
-printf 'WP_ADMIN_PASSWORD=your-admin-password\nWP_USER_PASSWORD=your-user-password\n' > secrets/credentials.txt
-chmod 600 secrets/*.txt
-```
+Create these files yourself, with passwords you choose. No example passwords are
+given here on purpose.
+
+- `secrets/db_root_password.txt`: one line, the MariaDB root password.
+- `secrets/db_password.txt`: one line, the MariaDB user password.
+- `secrets/credentials.txt`: four `KEY=value` lines: `WP_ADMIN_PASSWORD=`,
+  `WP_USER_PASSWORD=`, `WP_ADMIN_EMAIL=` and `WP_USER_EMAIL=`. The e-mail addresses
+  are kept here, not in `srcs/.env`, because the repository is public.
+
+Restrict access with `chmod 600 secrets/*.txt`.
 
 Each file holds one value, with no trailing spaces. `credentials.txt` holds
 `KEY=value` lines, one per password.
@@ -46,10 +49,17 @@ DOMAIN_NAME=musoysal.42.fr
 MYSQL_DATABASE=wordpress
 MYSQL_USER=musoysal
 WP_ADMIN_USER=musoysal
-WP_ADMIN_EMAIL=musoysal@musoysal.com
 WP_USER=msoysal
-WP_USER_EMAIL=msoysal@msoysal.com
+MYSQL_PORT=3306
+NGINX_PORT=443
+WP_PORT=9000
 ```
+
+`MYSQL_PORT` is the port MariaDB listens on inside the network. `NGINX_PORT` is the
+host port that Compose publishes for NGINX (NGINX itself always listens on 443 inside
+its container). `WP_PORT` is the php-fpm port between NGINX and WordPress. All three
+fall back to these defaults when missing, and each can be overridden for one run with
+`make up <NAME>=<port>`.
 
 Rules from the subject: the administrator username must not contain `admin` or
 `administrator` in any case. The default `WP_ADMIN_USER` above complies.
@@ -62,17 +72,10 @@ echo '127.0.0.1 musoysal.42.fr' | sudo tee -a /etc/hosts
 
 ### 5. Data folder
 
-Compose binds the named volumes to `<DATA_DIR>/mariadb` and `<DATA_DIR>/wordpress`.
-The Makefile creates these folders before starting.
-
-`DATA_DIR` is defined once, in the Makefile, and exported, so `make` and Compose
-always use the same path. For the project it must be `/home/<login>/data`, as the
-subject requires. If `docker compose` is run directly, without `make`, Compose falls
-back to `/home/musoysal/data` (`${DATA_DIR:-/home/musoysal/data}` in
-`srcs/docker-compose.yml`).
-
-For a local test on another machine, pass another path, for example
-`make DATA_DIR=$HOME/inception_data`, and use the same value for `make fclean`.
+Compose binds the named volumes to `/home/musoysal/data/mariadb` and
+`/home/musoysal/data/wordpress`, the path the subject requires (`/home/<login>/data`).
+The Makefile creates these folders before starting, so run `make` as your own user,
+not with `sudo`.
 
 ## Build and launch
 
@@ -158,8 +161,23 @@ To start from zero, run `make fclean` and then `make`.
 - `restart: always` restarts a container when it crashes.
 - Each entry script ends with `exec`, so the main process runs as PID 1 and receives
   `SIGTERM` from `docker stop`.
-- Only NGINX publishes a port (443). WordPress and MariaDB are reachable only on
-  `inception_network`.
+- Only NGINX publishes a port (`NGINX_PORT`, 443 by default). WordPress and MariaDB
+  are reachable only on `inception_network`.
+- `auto_db.sh` sets up a new database with `mariadbd --bootstrap` (no background
+  process) and deletes the anonymous users that `mariadb-install-db` creates;
+  otherwise `mariadb -u <user> -p` inside the container would be refused.
+- `auto_wp.sh` waits for MariaDB with `mariadb-admin ping`, at most 30 tries 2 seconds
+  apart. If MariaDB never answers it exits, and `restart: always` starts it again.
+  The limit keeps it from being an endless loop.
+- `pull_policy: build` makes Compose always build `mariadb`, `wordpress` and `nginx`
+  and never pull images with those names from Docker Hub.
+- `auto_wp.sh` rewrites `DB_HOST` and the `home`/`siteurl` options on every start, so
+  a port change also applies to an existing installation.
+- `WP_PORT` is a build argument. The NGINX and WordPress Dockerfiles write it into
+  `fastcgi_pass` and `listen` with `RUN sed`, so NGINX keeps `nginx` as its entrypoint
+  with no script.
+- `nginx.conf` passes `HTTP_HOST $http_host` to php-fpm, so WordPress sees the port
+  and does not loop redirects on a port other than 443.
 - `mariadb/conf/50-server.cnf` sets only `datadir` and `bind-address = 0.0.0.0`. The
   second one lets WordPress, in another container, connect to MariaDB.
 - The entry scripts print short status lines (`[mariadb] ...`, `[wordpress] ...`),

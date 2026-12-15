@@ -13,6 +13,9 @@ RUN rm -f /var/www/html/index.nginx-debian.html
 
 COPY conf/nginx.conf /etc/nginx/conf.d/default.conf
 
+ARG WP_PORT=9000
+RUN sed -i "s/wordpress:[0-9]*;/wordpress:${WP_PORT};/" /etc/nginx/conf.d/default.conf
+
 EXPOSE 443
 
 ENTRYPOINT ["nginx", "-g", "daemon off;"]

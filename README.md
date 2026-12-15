@@ -2,18 +2,18 @@
 
 # Inception
 
-A WordPress website that runs as three Docker containers on one virtual machine.
-You type `make`, wait a few seconds, and open `https://musoysal.42.fr`.
-
-This README explains what the stack is, how a request travels through it, what
-happens behind the scenes when you start it, and why it was built this way.
-
 ## Description
 
-The point of the project is to build a small web infrastructure by hand instead of
-installing everything on one machine. Each piece lives in its own container, built
-from a Dockerfile written for this repository on top of `debian:bookworm`. Nothing
-ready-made is pulled from Docker Hub.
+Inception is a system administration project from the 42 curriculum. The goal is to
+set up a small web infrastructure with Docker, running inside a virtual machine, and
+to understand how each part works by building it by hand instead of using ready-made
+images.
+
+The result is a WordPress website served over HTTPS. It is made of three services,
+each in its own container, built from a Dockerfile written for this repository on top
+of `debian:bookworm`. Nothing is pulled from Docker Hub. Docker Compose connects the
+containers on a private network, and the data survives restarts because the database
+and the site files are stored in volumes on the host.
 
 | Container   | What it does                                        | Reachable from outside? |
 | ----------- | --------------------------------------------------- | ----------------------- |
@@ -21,76 +21,89 @@ ready-made is pulled from Docker Hub.
 | `wordpress` | Runs the site with PHP (php-fpm 8.2)                | No                      |
 | `mariadb`   | Stores the site's content (MariaDB 10.11)           | No                      |
 
-### How a request travels
-
 ```
                      host (the VM)              inception_network (private)
                   ┌──────────────┐      ┌───────────────────────────────────────────┐
-                  │              │      │                                           │
   browser ─443──▶ │    NGINX     │ ───▶ │  WordPress + php-fpm  ───▶   MariaDB      │
           HTTPS   │  decrypts    │ 9000 │  runs the PHP code    3306   stores data  │
-                  │  the request │      │                                           │
                   └──────────────┘      └───────────────────────────────────────────┘
                    the only open door        reachable only from inside the network
 ```
 
-1. The browser opens an HTTPS connection to NGINX on port 443.
-2. NGINX decrypts the request. Static files it serves itself. PHP requests it
-   passes to WordPress over FastCGI on port 9000.
-3. WordPress asks MariaDB for the page content on port 3306.
-4. The answer goes back the same way.
+NGINX decrypts the request, serves static files itself and passes PHP requests to
+WordPress over FastCGI. WordPress asks MariaDB for the content. WordPress and MariaDB
+publish no ports; the containers reach each other by service name.
 
-WordPress and MariaDB have no published ports. They can be reached only by the
-other containers, using their service names (`wordpress`, `mariadb`) as addresses.
+### Main design choices
 
-### What happens when you run `make`
+- **The server is PID 1.** Every entry script ends with `exec`, so `docker stop`
+  reaches the real server and it shuts down cleanly. There is no `tail -f` or
+  `sleep infinity` keeping a container alive.
+- **Passwords are files, not variables.** They are mounted under `/run/secrets/`.
+  `srcs/.env` only holds values that are safe to show.
+- **Database setup uses `mariadbd --bootstrap`.** It runs the setup SQL and exits, so
+  no temporary server runs in the background.
+- **WordPress waits for MariaDB, with a limit.** At most 30 pings, 2 seconds apart;
+  then it exits and `restart: always` starts it again.
+- **Images are always built, never pulled** (`pull_policy: build`).
+- **Ports come from `srcs/.env`** and can be changed in one place (see `DEV_DOC.md`).
 
-1. **Folders.** The Makefile creates the data folders on the host
-   (`<DATA_DIR>/mariadb` and `<DATA_DIR>/wordpress`).
-2. **Build.** Docker builds the three images. The NGINX image also generates its
-   self-signed certificate here.
-3. **Wiring.** Compose creates the private network, the two volumes (backed by those
-   host folders) and mounts the password files into the containers.
-4. **MariaDB starts.** If its data folder is empty, it sets itself up: it starts a
-   temporary server that refuses outside connections, creates the database and the
-   user, sets the root password, stops the temporary server and waits for it to
-   exit. Then it starts the real server.
-5. **WordPress starts.** It waits until MariaDB answers. If WordPress is not
-   installed yet, WP-CLI downloads it, writes `wp-config.php`, installs the site
-   and creates the two users. Then it starts php-fpm.
-6. **NGINX starts.** It begins serving on port 443.
+### Virtual machines vs Docker
 
-On the next `make`, steps 4 and 5 notice the data already exists and skip the setup,
-so nothing is overwritten.
+| | Virtual machine | Docker container |
+| --- | --- | --- |
+| What it carries | A full guest operating system with its own kernel | Only the app and its libraries; shares the host's kernel |
+| Start time | Minutes | Seconds |
+| Memory and disk | Heavy (a whole OS per VM) | Light (just the isolated processes) |
+| Isolation | Strong, separate kernels | Weaker, a kernel flaw affects every container |
+| Fits when | You need a different OS or strong separation | You run several small services on one machine |
 
-### Choices worth explaining
+The main difference is what is isolated. A virtual machine imitates a whole computer,
+so every VM boots its own operating system and kernel. A container only isolates
+processes on the same kernel, which is why it starts in seconds and uses little
+memory, but also why a flaw in the shared kernel can affect every container.
 
-- **The server is PID 1.** Every entry script ends with `exec`, which replaces the
-  script with the real server (`mariadbd`, `php-fpm8.2 -F`, `nginx`). `docker stop`
-  sends its signal to PID 1, so the server shuts down cleanly. There are no
-  `tail -f` or `sleep infinity` tricks keeping the container alive.
-- **Passwords are files, not variables.** They are mounted under `/run/secrets/` and
-  read by the scripts. `srcs/.env` only holds values that are safe to show.
-- **The temporary server has no network.** During first-time setup MariaDB runs with
-  `--skip-networking`, so WordPress cannot connect to a half-configured database.
-- **Setup runs once.** The scripts look for existing data before installing anything.
+Here three small services run on one VM, so containers are the better fit: each
+service is separate from the others without paying for three operating systems.
+
+### Secrets vs environment variables
+
+An environment variable shows up in `docker inspect` and can be read by any process
+inside the container. A Docker secret is a read-only file under `/run/secrets/`, so
+the value never enters the environment. Here the passwords are secrets, and
+`srcs/.env` holds only the domain, database name, user names and ports.
+
+### Docker network vs host network
+
+On the host network a container shares the machine's network stack, so there is no
+isolation and ports can collide. On a bridge network every container gets its own
+address and can reach the others by name, which is how WordPress finds `mariadb`.
+Only NGINX publishes a port, so the database cannot be reached from outside.
+
+### Docker volumes vs bind mounts
+
+A bind mount maps a host path directly into a container and Docker does not manage
+it. A named volume is managed by Docker and referenced by name. The subject asks for
+named volumes whose data sits in `/home/<login>/data`, so the volumes use the
+`local` driver with `driver_opts` pointing at that folder. They appear in
+`docker volume ls` like any other volume, while the files stay in a place I choose.
 
 ## Instructions
 
 You need a Linux VM with Docker, the `docker compose` plugin, `make` and `sudo`.
 
-**1. Create the secret files** in `secrets/` at the repository root. They are
-git-ignored and must never be committed.
+**1. Create the secret files** in `secrets/` at the repository root, with passwords
+you choose yourself. The folder is git-ignored and must never be committed. No example
+passwords are given here on purpose.
 
-```sh
-mkdir -p secrets
-echo 'root-password'    > secrets/db_root_password.txt
-echo 'db-user-password' > secrets/db_password.txt
-printf 'WP_ADMIN_PASSWORD=admin-password\nWP_USER_PASSWORD=user-password\n' > secrets/credentials.txt
-```
+- `secrets/db_root_password.txt`: one line, the MariaDB root password.
+- `secrets/db_password.txt`: one line, the MariaDB user password.
+- `secrets/credentials.txt`: four `KEY=value` lines: `WP_ADMIN_PASSWORD=`,
+  `WP_USER_PASSWORD=`, `WP_ADMIN_EMAIL=` and `WP_USER_EMAIL=`. The e-mail addresses
+  are kept here, not in `srcs/.env`, because the repository is public.
 
 **2. Fill in `srcs/.env`** with the settings that are not secret: domain name,
-database name, user names and emails. It must not contain passwords.
+database name, user names and ports. It must not contain passwords.
 
 **3. Point the domain at your machine:**
 
@@ -108,45 +121,10 @@ Open `https://musoysal.42.fr`. The browser warns about the certificate because i
 is self-signed; accept the warning. The admin panel is at
 `https://musoysal.42.fr/wp-admin`.
 
-**Check that it works:**
-
-```sh
-make ps          # all three containers should say "Up"
-make logs        # follow what the containers print
-```
-
-### Commands
-
-| Command       | What it does                                                         |
-| ------------- | -------------------------------------------------------------------- |
-| `make`        | Create the data folders, build the images, start the containers (same as `make up`) |
-| `make down`   | Stop and remove the containers. Your data stays on disk              |
-| `make stop`   | Stop the containers but keep them (`SERVICE=` for a single one)      |
-| `make start`  | Start stopped containers (`SERVICE=` for a single one)               |
-| `make kill`   | Force-kill the containers (SIGKILL, no clean shutdown). Last resort only |
-| `make logs`   | Follow the logs (`SERVICE=` for a single one)                        |
-| `make ps`     | Show the container status                                            |
-| `make clean`  | `down`, plus remove the images and volume records. Data stays        |
-| `make fclean` | `clean`, plus delete the data folders. This cannot be undone         |
-| `make re`     | `fclean`, then build everything again from zero                      |
-
-`SERVICE=` limits `stop`, `start`, `logs` and `kill` to one container. The valid
-values are `mariadb`, `wordpress` and `nginx`. Without `SERVICE=`, the command
-applies to all three.
-
-More detail: `USER_DOC.md` for everyday use, `DEV_DOC.md` for setting up from a
-fresh clone and for how the data is stored.
-
-## Where things live
-
-| What                       | Where                                              |
-| -------------------------- | -------------------------------------------------- |
-| Passwords                  | `secrets/` (not in git)                            |
-| Non-secret settings        | `srcs/.env`                                        |
-| Container setup            | `srcs/docker-compose.yml`                          |
-| One folder per service     | `srcs/requirements/{mariadb,nginx,wordpress}/`     |
-| Database files (host)      | `/home/<login>/data/mariadb`                       |
-| WordPress files (host)     | `/home/<login>/data/wordpress`                     |
+Useful commands: `make ps` (status), `make logs` (follow logs), `make down` (stop and
+remove the containers, data stays), `make fclean` (also delete the data, cannot be
+undone), `make re` (rebuild from zero). All targets and the port settings are in
+`DEV_DOC.md`; everyday use is in `USER_DOC.md`.
 
 ```
 .
@@ -162,49 +140,16 @@ fresh clone and for how the data is stored.
         └── wordpress/  Dockerfile, conf/www.conf, tools/auto_wp.sh
 ```
 
-## Project design
-
-### Virtual machines vs Docker
-
-A virtual machine carries a complete guest operating system with its own kernel. A
-container is just isolated processes that share the host's kernel. Containers start
-in seconds and need far less memory, so three services fit easily on one VM. The
-price is weaker isolation: a flaw in the shared kernel affects every container.
-
-### Secrets vs environment variables
-
-An environment variable shows up in `docker inspect` and can be read by any process
-inside the container. A Docker secret is a read-only file under `/run/secrets/`, so
-the value never enters the environment. Here the passwords are secrets, and
-`srcs/.env` holds only the domain, database name and user names.
-
-### Docker network vs host network
-
-On the host network a container shares the machine's network stack, so there is no
-isolation and ports can collide. On a bridge network every container gets its own
-address and can reach the others by name, which is how WordPress finds `mariadb`.
-Only NGINX publishes a port, so the database cannot be reached from outside.
-
-### Docker volumes vs bind mounts
-
-A bind mount maps a host path directly into a container and Docker does not manage
-it. A named volume is managed by Docker and referenced by name. The subject asks for
-named volumes whose data sits in `/home/<login>/data`, so the volumes use the
-`local` driver with `driver_opts` pointing at that folder. They appear in
-`docker volume ls` like any other volume, while the files stay in a place I choose.
-
 ## Resources
 
 - [Docker documentation](https://docs.docker.com/)
 - [Compose file reference](https://docs.docker.com/reference/compose-file/)
-- [Docker secrets](https://docs.docker.com/engine/swarm/secrets/)
 - [NGINX documentation](https://nginx.org/en/docs/)
 - [MariaDB documentation](https://mariadb.com/kb/en/documentation/)
-- [WordPress developer resources](https://developer.wordpress.org/)
 - [WP-CLI handbook](https://make.wordpress.org/cli/handbook/)
-- [PHP-FPM configuration](https://www.php.net/manual/en/install.fpm.php)
 - [Docker playlist by kablosuzkedi, YouTube](https://youtube.com/playlist?list=PL_f2F0Oyaj4_xkCDqnRWp4p5ypjDeC0kO&si=0i62pYDEBUyI2935)
 - [Docker tutorial video, YouTube](https://www.youtube.com/watch?v=froGt70yUmc)
+- [WP-CLI tutorial video, YouTube](https://youtu.be/bBoL3sFPeSM)
 
 ### Use of AI
 

@@ -36,6 +36,12 @@ make start SERVICE=mariadb
 - Website: `https://musoysal.42.fr`
 - Administration panel: `https://musoysal.42.fr/wp-admin`
 
+The domain must point at your machine. Add it once to `/etc/hosts`:
+
+```sh
+echo '127.0.0.1 musoysal.42.fr' | sudo tee -a /etc/hosts
+```
+
 The browser warns about the certificate because it is self-signed. This is expected:
 accept the warning to continue.
 
@@ -54,7 +60,8 @@ The second account has the author role. Its username is the `WP_USER` value in
 | WordPress author password  | `secrets/credentials.txt` (`WP_USER_PASSWORD`)  |
 | Database user password     | `secrets/db_password.txt`               |
 | Database root password     | `secrets/db_root_password.txt`          |
-| Usernames and emails       | `srcs/.env`                             |
+| Usernames                  | `srcs/.env`                             |
+| WordPress e-mail addresses | `secrets/credentials.txt`               |
 
 The `secrets/` folder is never committed to git. Keep it private. Do not paste these
 values into chat, tickets or screenshots.
@@ -68,6 +75,9 @@ make logs SERVICE=nginx    # logs of one service
 ```
 
 Then open `https://musoysal.42.fr` in a browser. A WordPress page should appear.
+
+On the very first start, WordPress installs itself, so the site may show an error or
+an empty page for about half a minute. Wait a little and reload.
 
 If a service is not `Up`, look at its logs first:
 
