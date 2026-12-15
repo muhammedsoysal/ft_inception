@@ -11,9 +11,6 @@ if [ ! -d "/var/lib/mariadb/${MYSQL_DATABASE}" ]; then
     echo "[mariadb] first run: installing database"
     mariadb-install-db --user=mysql > /dev/null
 
-    # --bootstrap: sunucu açılmadan SQL'i stdin'den çalıştırıp kapanır; arka plan süreci ve bekleme döngüsü gerekmez.
-    # Baştaki FLUSH PRIVILEGES şart: bootstrap kipinde yetki tabloları yüklü gelmez, yoksa CREATE USER hata verir.
-    # Anonim kullanıcılar silinir: ''@localhost kaydı, container içinden kullanıcı girişini reddettirir.
     mariadbd --user=mysql --bootstrap <<EOF
 FLUSH PRIVILEGES;
 DELETE FROM mysql.global_priv WHERE User='';

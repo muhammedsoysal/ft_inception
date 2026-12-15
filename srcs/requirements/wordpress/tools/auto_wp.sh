@@ -20,19 +20,23 @@ until mariadb-admin ping -h mariadb -P "${MYSQL_PORT:-3306}" --silent; do
 done
 echo "[wordpress] connected to mariadb"
 
-if [ ! -f /var/www/html/wp-config.php ]; then
-    mkdir -p /var/www/html
-    cd /var/www/html
+mkdir -p /var/www/html
+cd /var/www/html
 
+if [ ! -f wp-settings.php ]; then
     wp core download --allow-root
+fi
 
+if [ ! -f wp-config.php ]; then
     wp config create \
         --dbname="${MYSQL_DATABASE}" \
         --dbuser="${MYSQL_USER}" \
         --dbpass="${MYSQL_PASSWORD}" \
         --dbhost="mariadb:${MYSQL_PORT:-3306}" \
         --allow-root
+fi
 
+if ! wp core is-installed --allow-root; then
     wp core install \
         --url="https://${DOMAIN_NAME}" \
         --title="Inception" \
@@ -64,3 +68,4 @@ mkdir -p /run/php
 
 echo "[wordpress] starting php-fpm"
 exec php-fpm8.2 -F
+musoysal@docker:~/Desk
