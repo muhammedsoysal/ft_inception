@@ -73,13 +73,13 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: /home/musoysal/data/mariadb
+      device: ${DATA_DIR:-/home/${USER}/data}/mariadb
   wordpress_data:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: /home/musoysal/data/wordpress
+      device: ${DATA_DIR:-/home/${USER}/data}/wordpress
 
 networks:
   inception_network:

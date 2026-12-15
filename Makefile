@@ -1,5 +1,6 @@
 COMPOSE  = docker compose -f srcs/docker-compose.yml
-DATA_DIR = /home/musoysal/data
+DATA_DIR ?= /home/$(USER)/data
+export DATA_DIR
 all: up
 
 up: 
